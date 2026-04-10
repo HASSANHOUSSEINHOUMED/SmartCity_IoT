@@ -61,7 +61,7 @@ services:
     ports:
       - "5432:5432"
     volumes:
-      - postgres-airflow-data:/var/lib/postgresql/data
+      - postgres-airflow-data:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U airflow"]
       interval: 10s
@@ -139,7 +139,7 @@ services:
   # Grafana - Dashboards temps-reel
   # ---------------------------------------------------------------------------
   grafana:
-    image: grafana/grafana:13.0.0
+    image: grafana/grafana:11.2.0
     ports:
       - "3000:3000"
     environment:
