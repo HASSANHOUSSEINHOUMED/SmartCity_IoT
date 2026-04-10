@@ -1,0 +1,28 @@
+# Airflow
+logs/
+__pycache__/
+*.pyc
+*.pyo
+.env
+
+# Docker
+.docker/
+
+# Python
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+
+# IDE
+.vscode/
+.idea/
+*.iml
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Outils locaux
+.claude/

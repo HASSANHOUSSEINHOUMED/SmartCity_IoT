@@ -1,0 +1,278 @@
+# =============================================================================
+# ProjetGrp2 - SmartCity IoT - Formation IPSSI
+# Stack : Airflow 3.2 + TimescaleDB + MinIO + Grafana + Prometheus + API Capteurs
+# =============================================================================
+
+x-airflow-common: &airflow-common
+  image: apache/airflow:3.2.0rc2-python3.14
+  env_file: .env
+  environment:
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres-airflow:5432/airflow
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+    AIRFLOW__WEBSERVER__SECRET_KEY: smartcity-airflow-secret-key-2026
+    AIRFLOW__API__SECRET_KEY: smartcity-airflow-secret-key-2026
+    AIRFLOW__CORE__INTERNAL_API_URL: http://airflow-apiserver:8080
+    AIRFLOW__API__BASE_URL: http://airflow-apiserver:8080
+    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "true"
+    # Metriques StatsD vers Prometheus
+    AIRFLOW__METRICS__STATSD_ON: "true"
+    AIRFLOW__METRICS__STATSD_HOST: statsd-exporter
+    AIRFLOW__METRICS__STATSD_PORT: "9125"
+    AIRFLOW__METRICS__STATSD_PREFIX: airflow
+    # Connections pre-configurees
+    AIRFLOW_CONN_POSTGRES_TIMESCALE: postgresql://smartcity_user:smartcity_password@timescaledb:5432/smartcity
+    AIRFLOW_CONN_MINIO_LOCAL: aws://minio_admin:minio_password_2026@?endpoint_url=http%3A%2F%2Fminio%3A9000&region_name=us-east-1
+    AIRFLOW_CONN_SENSOR_API: http://sensor-simulator:5001@?headers=%7B%22Authorization%22%3A+%22Bearer+smartcity-token-2026%22%7D
+    AIRFLOW_VAR_API_TOKEN: smartcity-token-2026
+    AIRFLOW_VAR_API_BASE_URL: http://sensor-simulator:5001
+    # Librairies Python necessaires
+    _PIP_ADDITIONAL_REQUIREMENTS: >-
+      apache-airflow-providers-postgres
+      apache-airflow-providers-amazon
+      apache-airflow-providers-http
+      boto3
+      requests
+      confluent-kafka
+      psycopg2-binary
+  volumes:
+    - ./dags:/opt/airflow/dags
+    - ./logs:/opt/airflow/logs
+    - ./plugins:/opt/airflow/plugins
+    - ./tests:/opt/airflow/tests
+  depends_on:
+    postgres-airflow:
+      condition: service_healthy
+  networks:
+    - airflow-net
+
+services:
+
+  # ---------------------------------------------------------------------------
+  # PostgreSQL - Airflow Metadata DB
+  # ---------------------------------------------------------------------------
+  postgres-airflow:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-airflow-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U airflow"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - airflow-net
+
+  # ---------------------------------------------------------------------------
+  # TimescaleDB - DWH Time-Series (remplace postgres-dwh)
+  # ---------------------------------------------------------------------------
+  timescaledb:
+    image: timescale/timescaledb:2.26.2-pg18
+    environment:
+      POSTGRES_USER: smartcity_user
+      POSTGRES_PASSWORD: smartcity_password
+      POSTGRES_DB: smartcity
+    ports:
+      - "5433:5432"
+    volumes:
+      - tsdb-data:/var/lib/postgresql/data
+      - ./init-db/01-extension.sql:/docker-entrypoint-initdb.d/01-extension.sql
+      - ./init-db/02-schema.sql:/docker-entrypoint-initdb.d/02-schema.sql
+      - ./init-db/03-seed.sql:/docker-entrypoint-initdb.d/03-seed.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U smartcity_user -d smartcity"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - airflow-net
+
+  # ---------------------------------------------------------------------------
+  # MinIO - Object Storage (archives brutes)
+  # ---------------------------------------------------------------------------
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minio_admin
+      MINIO_ROOT_PASSWORD: minio_password_2026
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - airflow-net
+
+  # ---------------------------------------------------------------------------
+  # Sensor Simulator - Simule les 320 capteurs IoT SmartCity
+  # ---------------------------------------------------------------------------
+  sensor-simulator:
+    build:
+      context: ./sensor-simulator
+      dockerfile: Dockerfile
+    ports:
+      - "5001:5001"
+    environment:
+      API_TOKEN: smartcity-token-2026
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5001/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      - airflow-net
+
+  # ---------------------------------------------------------------------------
+  # Grafana - Dashboards temps-reel
+  # ---------------------------------------------------------------------------
+  grafana:
+    image: grafana/grafana:13.0.0
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+    networks:
+      - airflow-net
+
+  # ---------------------------------------------------------------------------
+  # Prometheus - Collecte des metriques
+  # ---------------------------------------------------------------------------
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+    networks:
+      - airflow-net
+
+  # ---------------------------------------------------------------------------
+  # StatsD Exporter - Convertit les metriques Airflow vers Prometheus
+  # ---------------------------------------------------------------------------
+  statsd-exporter:
+    image: prom/statsd-exporter:v0.28.0
+    ports:
+      - "9102:9102"
+      - "9125:9125/udp"
+    networks:
+      - airflow-net
+
+  # ---------------------------------------------------------------------------
+  # Postgres Exporter - Metriques TimescaleDB pour Prometheus
+  # ---------------------------------------------------------------------------
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.17.1
+    environment:
+      DATA_SOURCE_NAME: postgresql://smartcity_user:smartcity_password@timescaledb:5432/smartcity?sslmode=disable
+    ports:
+      - "9187:9187"
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+    networks:
+      - airflow-net
+
+  # ---------------------------------------------------------------------------
+  # Airflow Init
+  # ---------------------------------------------------------------------------
+  airflow-init:
+    <<: *airflow-common
+    entrypoint: /bin/bash
+    command:
+      - -c
+      - |
+        mkdir -p /opt/airflow/{dags,logs,plugins,tests}
+        airflow db migrate &&
+        echo '{"admin": "admin"}' > /opt/airflow/logs/simple_auth_manager_passwords.json
+    environment:
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres-airflow:5432/airflow
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: "admin:ADMIN"
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: "/opt/airflow/logs/simple_auth_manager_passwords.json"
+    depends_on:
+      postgres-airflow:
+        condition: service_healthy
+
+  # ---------------------------------------------------------------------------
+  # Airflow API Server
+  # ---------------------------------------------------------------------------
+  airflow-apiserver:
+    <<: *airflow-common
+    command: api-server
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+  # ---------------------------------------------------------------------------
+  # Airflow Scheduler
+  # ---------------------------------------------------------------------------
+  airflow-scheduler:
+    <<: *airflow-common
+    command: scheduler
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+  # ---------------------------------------------------------------------------
+  # Airflow DAG Processor
+  # ---------------------------------------------------------------------------
+  airflow-dag-processor:
+    <<: *airflow-common
+    command: dag-processor
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+  # ---------------------------------------------------------------------------
+  # Airflow Triggerer (necessaire pour les Deferrable Operators)
+  # ---------------------------------------------------------------------------
+  airflow-triggerer:
+    <<: *airflow-common
+    command: triggerer
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+volumes:
+  postgres-airflow-data:
+  tsdb-data:
+  minio-data:
+  grafana-data:
+  prometheus-data:
+
+networks:
+  airflow-net:
+    driver: bridge

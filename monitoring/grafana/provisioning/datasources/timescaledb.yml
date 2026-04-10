@@ -1,0 +1,21 @@
+apiVersion: 1
+
+datasources:
+  - name: TimescaleDB
+    type: postgres
+    access: proxy
+    url: timescaledb:5432
+    database: smartcity
+    user: smartcity_user
+    secureJsonData:
+      password: smartcity_password
+    jsonData:
+      sslmode: disable
+      timescaledb: true   # Active les fonctions TimescaleDB dans le query builder
+    isDefault: true
+
+  - name: Prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: false
