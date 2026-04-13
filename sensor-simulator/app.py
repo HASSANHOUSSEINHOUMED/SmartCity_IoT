@@ -137,6 +137,8 @@ def get_measurements():
 
     try:
         since = datetime.fromisoformat(since_str.replace("Z", "+00:00"))
+        if since.tzinfo is None:
+            since = since.replace(tzinfo=timezone.utc)
     except ValueError:
         return jsonify({"error": "Format 'since' invalide. Utiliser ISO 8601"}), 400
 
