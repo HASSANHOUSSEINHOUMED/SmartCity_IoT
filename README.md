@@ -9,7 +9,8 @@ Formation IPSSI — Apache Airflow 3.x
 | Hassan | `feat/hassan-infra` | Infrastructure, Docker, Schema SQL, Prometheus/Grafana |
 | Hedi   | `feat/hedi-hook-ingest` | Custom Hook, DAG Ingestion Batch |
 | Meissa | `feat/meissa-alerting-grafana` | DAG Alerting, Dashboard Grafana |
-| Nathan | `feat/nathan-kafka-streaming` | Kafka, Consumer DAG, Tests, README |
+| Nathan | `feat/nathan-kafka-streaming` | Kafka, Consumer DAG |
+| Marcus | `feat/marcus-testing` | Testing & Validation, Rapport de tests complets |
 
 ## Stack technique
 
